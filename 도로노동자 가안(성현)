@@ -1,0 +1,211 @@
+import streamlit as st
+import pandas as pd
+
+# --------------------------------------------------------------------------
+# Day 2: 위험도 계산 엔진 (Rule-based) - (기존과 동일)
+# --------------------------------------------------------------------------
+def calculate_risk(details):
+    """공사 계획 정보를 바탕으로 위험도 점수와 핵심 위험 요인을 계산합니다."""
+    score = 0
+    risk_factors = [] # 이미지 매칭을 위해 텍스트 키워드 유지
+
+    # 1. 시간대별 가중치
+    if details["시간대"] == "야간 (20:00 ~ 06:00)":
+        score += 25
+        risk_factors.append("야간 작업")
+    else:
+        score += 5
+
+    # 2. 도로 형태별 가중치
+    if details["도로 형태"] == "터널 / 교량":
+        score += 20
+        risk_factors.append("터널/교량")
+    elif details["도로 형태"] == "곡선 구간":
+        score += 15
+        risk_factors.append("곡선 구간")
+    else:
+        score += 5
+
+    # 3. 작업 종류별 가중치
+    if details["작업 종류"] == "중앙분리대 설치/철거":
+        score += 20
+        risk_factors.append("중앙분리대 작업") # 이미지 추가용
+    elif details["작업 종류"] == "아스팔트 포장/재포장":
+        score += 15
+        risk_factors.append("아스팔트 작업") # 이미지 추가용
+    else: # 기타 유지보수, 조경 등
+        score += 10
+
+    # 4. 기상 조건별 가중치
+    if details["예상 날씨"] == "우천 / 강설":
+        score += 20
+        risk_factors.append("악천후")
+    elif details["예상 날씨"] == "흐림":
+        score += 5
+
+    # 점수를 100점 만점으로 보정
+    score = min(score, 100)
+
+    # 점수에 따른 등급 결정
+    if score >= 75:
+        grade = "5등급: 매우 위험"
+    elif score >= 60:
+        grade = "4등급: 위험"
+    elif score >= 40:
+        grade = "3등급: 주의"
+    elif score >= 20:
+        grade = "2등급: 보통"
+    else:
+        grade = "1등급: 안전"
+
+    return score, grade, risk_factors
+
+# --------------------------------------------------------------------------
+# Day 3: 안전 조치 추천 모듈 - (기존과 동일)
+# --------------------------------------------------------------------------
+def get_recommendations(grade, factors):
+    """위험 등급과 핵심 요인에 따라 맞춤형 안전 조치를 추천합니다."""
+    recommendations = {
+        "필수 공통": [
+            "작업 구간 전방 1km, 500m, 300m에 안내 표지판 설치",
+            "작업자 전원 스마트 안전모 및 PPE 착용",
+            "차량 진입 차단용 충격흡수시설(TMA) 트럭 배치"
+        ],
+        "추가 조치": []
+    }
+
+    if grade in ["5등급: 매우 위험", "4등급: 위험"]:
+        recommendations["추가 조치"].extend([
+            "[의무] AI 관제 드론을 활용한 실시간 위험 차량 감시 및 경고 시스템 운영",
+            "[의무] 작업 구간 2km 전방부터 내비게이션 앱(T맵, 카카오내비 등)과 연동하여 음성 경고 송출"
+        ])
+
+    if grade == "5등급: 매우 위험":
+        recommendations["추가 조치"].append("[강력 권고] 교통량이 가장 적은 시간대(02:00~04:00)로 작업 시간 변경 검토")
+
+    if "야간 작업" in factors:
+        recommendations["추가 조치"].append("[의무] 기준 조도 1.5배 이상의 이동식 조명 타워 추가 설치")
+
+    if "악천후" in factors:
+        recommendations["추가 조치"].append("[의무] 작업 구간 제한 속도를 평시 대비 50% 하향 조정 및 표지")
+
+    if "터널/교량" in factors:
+        recommendations["추가 조치"].append("[의무] 터널/교량 진출입 전후방에 감속 유도 사인 및 신호수 추가 배치")
+
+    if "중앙분리대 작업" in factors: # 추가된 이미지용 조건
+        recommendations["추가 조치"].append("[주의] 중앙선 침범 차량 방지 위한 가이드라인 강화")
+    if "아스팔트 작업" in factors: # 추가된 이미지용 조건
+        recommendations["추가 조치"].append("[주의] 고열 장비 취급 시 화상 및 연기 흡입 방지 조치 강화")
+
+
+    return recommendations
+
+# --------------------------------------------------------------------------
+# UI 개선 및 이미지 시각화 추가 부분
+# --------------------------------------------------------------------------
+image_map = {
+    "야간 작업": "https://images.pexels.com/photos/2149723/pexels-photo-2149723.jpeg?auto=compress&cs=tinysrgb&w=400",
+    "터널/교량": "https://images.pexels.com/photos/1770706/pexels-photo-1770706.jpeg?auto=compress&cs=tinysrgb&w=400",
+    "곡선 구간": "https://images.pexels.com/photos/1826027/pexels-photo-1826027.jpeg?auto=compress&cs=tinysrgb&w=400",
+    "악천후": "https://images.pexels.com/photos/4595716/pexels-photo-4595716.jpeg?auto=compress&cs=tinysrgb&w=400",
+    "중앙분리대 작업": "https://images.pexels.com/photos/5858234/pexels-photo-5858234.jpeg?auto=compress&cs=tinysrgb&w=400",
+    "아스팔트 작업": "https://images.pexels.com/photos/1078879/pexels-photo-1078879.jpeg?auto=compress&cs=tinysrgb&w=400"
+}
+
+
+st.set_page_config(page_title="스마트 도로공사 안전 시스템", layout="wide", initial_sidebar_state="expanded")
+
+# --- UI 개선을 위한 CSS 스타일링 ---
+st.markdown(
+    """
+    <style>
+    .main .block-container {
+        padding-top: 2rem; padding-right: 2rem; padding-left: 2rem; padding-bottom: 2rem;
+    }
+    h1 {
+        color: #FF4B4B; text-align: center;
+    }
+    .stButton>button {
+        width: 100%; border-radius: 0.5rem; padding: 0.75rem; font-size: 1.1em;
+    }
+    .stAlert {
+        border-radius: 0.5rem;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True
+)
+
+st.title("🚧 스마트 도로공사 안전 시스템 🚧")
+st.caption("AI 기반 사전 위험성 평가 및 맞춤형 안전 조치 추천")
+st.markdown("---")
+
+# --- UI 레이아웃 분할 ---
+col_input, col_output = st.columns([1, 2])
+
+with col_input:
+    st.header("📝 공사 계획 입력")
+    st.markdown("아래 항목들을 선택하여 공사 계획을 입력해주세요.")
+
+    project_details = {
+        "작업 위치": st.text_input("📍 작업 위치", "경부고속도로 판교IC 부근"),
+        "작업 종류": st.selectbox("👷‍♂️ 작업 종류", ["아스팔트 포장/재포장", "중앙분리대 설치/철거", "터널/교량 유지보수", "조경 및 제초작업"]),
+        "시간대": st.selectbox("⏰ 시간대", ["주간 (06:00 ~ 20:00)", "야간 (20:00 ~ 06:00)"]),
+        "도로 형태": st.selectbox("🛣️ 도로 형태", ["직선 구간", "곡선 구간", "터널 / 교량"]),
+        "예상 날씨": st.selectbox("☔ 예상 날씨", ["맑음", "흐림", "우천 / 강설"])
+    }
+    
+    st.markdown("---")
+    analyze_button = st.button("🚀 위험도 분석 실행", type="primary")
+
+with col_output:
+    st.header("📊 분석 결과 리포트")
+
+    if analyze_button:
+        score, grade, factors = calculate_risk(project_details)
+        recs = get_recommendations(grade, factors)
+
+        st.subheader(f"📍 '{project_details['작업 위치']}' 공사 계획 분석 결과")
+        
+        col_grade, col_score = st.columns(2)
+        with col_grade:
+            if "5등급" in grade or "4등급" in grade:
+                st.error(f"## **🚨 {grade}**", icon="⚠️")
+            elif "3등급" in grade:
+                st.warning(f"## **🟡 {grade}**", icon="⚠️")
+            else:
+                st.success(f"## **✅ {grade}**", icon="👍")
+
+        with col_score:
+            st.metric(label="📊 위험도 점수 (100점 만점)", value=f"{score} 점", delta=f"{score-20} 점", delta_color="inverse")
+            
+        st.markdown("---")
+        
+        st.subheader("📸 주요 위험 요소 시각화")
+        if factors:
+            # 최대 4개까지만 보여주도록 슬라이싱
+            display_factors = factors[:4]
+            image_cols = st.columns(len(display_factors))
+            for i, factor in enumerate(display_factors):
+                if factor in image_map:
+                    with image_cols[i]:
+                        st.image(image_map[factor], caption=factor, use_column_width=True)
+        else:
+            st.info("이 공사 계획에서는 특별히 식별된 고위험 요소가 없습니다. 😉")
+        
+        st.markdown("---")
+
+        st.subheader("📋 필수 이행 안전 조치")
+        with st.expander("💡 필수 공통 조치 보기", expanded=False):
+            for item in recs["필수 공통"]:
+                st.markdown(f"- {item}")
+            
+        if recs["추가 조치"]:
+            st.warning("**🚀 주요 위험 요인에 따른 추가 조치**")
+            for item in recs["추가 조치"]:
+                st.markdown(f"- {item}")
+        else:
+            st.success("✅ 현재 공사 계획은 추가적인 위험 요소가 적어 기본적인 안전 조치만으로 충분합니다.")
+            
+    else:
+        st.info("좌측에 공사 계획을 입력하고 '🚀 위험도 분석 실행' 버튼을 눌러주세요.")
