@@ -1,0 +1,136 @@
+import cv2
+import torch
+import numpy as np
+
+# --- 설정값 ---
+# YOLOv5 모델 로드 (인터넷이 연결되어 있어야 처음 실행 시 자동으로 다운로드됩니다)
+model = torch.hub.load('ultralytics/yolov5', 'yolov5s', pretrained=True)
+
+# 탐지할 클래스 설정 (사람, 자동차, 트럭)
+model.classes = [0, 2, 7] 
+
+# 위험 구역 좌표를 저장할 리스트
+danger_zone = []
+# 위험 구역 설정 완료 플래그
+zone_completed = False
+
+# --- 함수 정의 ---
+def draw_zone(event, x, y, flags, param):
+    """마우스 이벤트 처리를 위한 콜백 함수"""
+    global danger_zone, zone_completed
+
+    if event == cv2.EVENT_LBUTTONDOWN:
+        if not zone_completed:
+            danger_zone.append((x, y))
+    
+    elif event == cv2.EVENT_RBUTTONDOWN:
+        if len(danger_zone) > 2:
+            zone_completed = True
+
+def is_wearing_helmet_sim(person_roi):
+    """안전모 착용 여부를 색상으로 '시뮬레이션'하는 함수"""
+    # HSV 색 공간으로 변환
+    hsv = cv2.cvtColor(person_roi, cv2.COLOR_BGR2HSV)
+    
+    # 안전모 색상 범위 정의 (노란색, 주황색, 흰색 등)
+    # 예: 노란색 범위
+    lower_yellow = np.array([20, 100, 100])
+    upper_yellow = np.array([30, 255, 255])
+    mask_yellow = cv2.inRange(hsv, lower_yellow, upper_yellow)
+
+    # 예: 흰색 범위
+    lower_white = np.array([0, 0, 200])
+    upper_white = np.array([180, 20, 255])
+    mask_white = cv2.inRange(hsv, lower_white, upper_white)
+
+    # 마스크를 합치고, 해당 색상이 차지하는 비율을 계산
+    mask_combined = cv2.bitwise_or(mask_yellow, mask_white)
+    ratio = np.sum(mask_combined) / (person_roi.shape[0] * person_roi.shape[1] * 255)
+
+    # 특정 비율 이상이면 안전모를 쓴 것으로 간주
+    if ratio > 0.1:
+        return True
+    return False
+
+
+# --- 메인 프로그램 ---
+video_path = 'sample.mp4'
+cap = cv2.VideoCapture(video_path)
+
+cv2.namedWindow('SAFE-AI Prototype')
+cv2.setMouseCallback('SAFE-AI Prototype', draw_zone)
+
+print("INFO: 영상 위에서 마우스 좌클릭으로 위험 구역의 꼭짓점을 지정하세요.")
+print("INFO: 3개 이상의 점을 찍은 후, 마우스 우클릭으로 구역 지정을 완료합니다.")
+
+
+while cap.isOpened():
+    ret, frame = cap.read()
+    if not ret:
+        break
+
+    # 위험 구역 그리기
+    if len(danger_zone) > 1:
+        for i in range(len(danger_zone) - 1):
+            cv2.line(frame, danger_zone[i], danger_zone[i+1], (0, 255, 255), 2)
+    
+    if zone_completed:
+        pts = np.array(danger_zone, np.int32)
+        cv2.polylines(frame, [pts], True, (0, 255, 255), 2)
+        # 반투명하게 채우기
+        overlay = frame.copy()
+        cv2.fillPoly(overlay, [pts], (0, 255, 255))
+        alpha = 0.2
+        frame = cv2.addWeighted(overlay, alpha, frame, 1 - alpha, 0)
+    
+    # 위험 구역 설정이 완료되면 AI 탐지 시작
+    if zone_completed:
+        results = model(frame)
+        detections = results.xyxy[0].cpu().numpy()
+
+        for det in detections:
+            x1, y1, x2, y2, conf, cls = det
+            
+            # 기본 바운딩 박스 색상
+            box_color = (0, 255, 0) # Green
+            alert_text = ""
+            
+            center_x, center_y = int((x1 + x2) / 2), int((y1 + y2) / 2)
+            
+            # 위험 판단 로직
+            is_in_zone = cv2.pointPolygonTest(np.array(danger_zone, np.int32), (center_x, center_y), False) >= 0
+
+            # Rule 1: 차량 돌진 감지
+            if int(cls) in [2, 7] and is_in_zone: # Car or Truck
+                box_color = (0, 0, 255) # Red
+                alert_text = "VEHICLE INTRUSION!"
+
+            # Rule 2: 안전모 미착용 감지
+            if int(cls) == 0 and is_in_zone: # Person
+                # 머리 부분 ROI 추출 (상단 20%)
+                head_h = int((y2 - y1) * 0.2)
+                head_roi = frame[int(y1):int(y1) + head_h, int(x1):int(x2)]
+                
+                if head_roi.shape[0] > 0 and head_roi.shape[1] > 0:
+                    if not is_wearing_helmet_sim(head_roi):
+                        box_color = (0, 165, 255) # Orange
+                        alert_text = "HELMET NOT DETECTED"
+
+            # 결과 화면에 그리기
+            cv2.rectangle(frame, (int(x1), int(y1)), (int(x2), int(y2)), box_color, 2)
+            cv2.putText(frame, f'{model.names[int(cls)]} {conf:.2f}', (int(x1), int(y1) - 10), 
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, box_color, 2)
+            cv2.circle(frame, (center_x, center_y), 5, box_color, -1)
+
+            if alert_text:
+                cv2.putText(frame, alert_text, (int(x1), int(y2) + 20), 
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.7, box_color, 2)
+
+
+    cv2.imshow('SAFE-AI Prototype', frame)
+
+    if cv2.waitKey(1) & 0xFF == 27: # ESC 키를 누르면 종료
+        break
+
+cap.release()
+cv2.destroyAllWindows()
